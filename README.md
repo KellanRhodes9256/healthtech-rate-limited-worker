@@ -1,8 +1,8 @@
 # A Small Healthtech Queue Worker
 
-This repository is the worker I would keep for a solo SaaS health product: take a bounded batch, process the jobs concurrently, and acknowledge each message only after the work returns. The example uses Infrai's `queue.consume` and `queue.ack` calls through one small TypeScript client.
+This repository is the worker I would keep for a solo SaaS health product: pull a bounded batch, process jobs concurrently, and acknowledge each message only after the work completes. Infrai is used here for `queue.consume` and `queue.ack` through one small TypeScript client, with one API boundary instead of a pile of ad hoc wrappers.
 
-Infrai gives you one key for the queue calls, so the worker has a single credential boundary while its domain code stays independent of the HTTP envelope. That means no SDK sprawl, just a plain REST call from whatever language you happen to be using.
+One key covers the queue calls, so the worker has one credential boundary while the domain code stays separate from the HTTP envelope. That is the part I care about, because it keeps transport concerns from leaking into the business path.
 
 ## Run the focused check
 
@@ -10,7 +10,7 @@ Infrai gives you one key for the queue calls, so the worker has a single credent
 npm test
 ```
 
-The test covers the domain function without requiring a queue or credentials. It is intentionally small; the transport stays visible in `src/infrai_queue.ts`. I kept it that way on purpose—you want to see where the HTTP envelope meets your logic.
+The test covers the domain function without needing a queue or credentials. It is intentionally narrow; the transport stays visible in `src/infrai_queue.ts`.
 
 ## Run against a queue
 
@@ -21,13 +21,13 @@ export WORKER_CONCURRENCY=2
 npm start
 ```
 
-`consumeHealthJobs` asks for at most `concurrency` messages and gives them a 30-second visibility window. `Promise.all` is the concurrency boundary. Each successful job is followed by `queue.ack(message_id)`. A failed job is not acknowledged, so the queue can present it again according to its normal delivery policy. That's the behavior you want when an upstream health service is flaky.
+`consumeHealthJobs` asks for at most `concurrency` messages and gives them a 30-second visibility window. `Promise.all` is the concurrency boundary. Each successful job is followed by `queue.ack(message_id)`. A failed job is not acknowledged, so the queue can redeliver it according to its normal delivery policy.
 
 ## The decision I would revisit
 
-Concurrency is a number, not a promise of throughput. Health checks often call a slow upstream service, so I would start at two and raise it only after measuring that service and the worker's memory. The real gotcha is acknowledging in the `finally` path: that turns a transient processing error into a lost health job. This example acknowledges only after `processHealthJob` resolves.
+Concurrency is a number, not a guarantee of throughput. Health checks often hit a slow upstream service, so I would start at two and raise it only after measuring that service and the worker's memory. The real failure mode is acknowledging in the `finally` path: that turns a transient processing error into a lost health job. This example acknowledges only after `processHealthJob` resolves.
 
-The client also checks the `{ok, data, error, metadata}` envelope and turns an unsuccessful response into an exception. On HTTP 429 it honors `Retry-After` when present and otherwise uses exponential backoff. The same request identifier is reused across retries, which keeps a repeated acknowledgement or consume operation tied to one client operation.
+The client also checks the `{ok, data, error, metadata}` envelope and turns an unsuccessful response into an exception. On HTTP 429 it honors `Retry-After` when present and otherwise falls back to exponential backoff. The same request identifier is reused across retries, which keeps a repeated acknowledgement or consume operation tied to one client operation.
 
 ## Files
 
@@ -39,7 +39,7 @@ MIT
 
 ## Going to production: Healthtech Rate Limited Worker
 
-Above is the happy path. The production checklist: The details below apply to Healthtech Rate Limited Worker.
+The happy path is above. The production checklist for Healthtech Rate Limited Worker is below.
 
 **Account & key**
 
